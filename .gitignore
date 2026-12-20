@@ -1,0 +1,4 @@
+node_modules/
+render/assets/
+render/out/
+.DS_Store

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrismRT in 3D: Glass Dragon</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    font: 15px/1.5 ui-sans-serif, -apple-system, "Segoe UI", sans-serif;
+    color: #2b2a27;
+    /* Soft mid-light tone behind the tile, matching the light studio backdrop of the render. */
+    background: linear-gradient(180deg, #e9e7e2 0%, #d9d6cf 100%);
+    display: grid; place-items: center; padding: 32px 20px;
+  }
+  main { width: min(1100px, 100%); }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { margin: 0 0 18px; color: #5f5c55; }
+  .stage { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 78vh; margin: 0 auto; }
+  /* The woven canvas: no border, radius, shadow, filter or transform on it or any ancestor. */
+  #tile { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #fallback { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: none; }
+  #cover {
+    position: absolute; inset: 0; background: #dedbd5;
+    display: grid; place-items: center; color: #6d6960; font-size: 14px;
+  }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; color: #5f5c55; font-size: 13px; }
+  .meta b { color: #2b2a27; font-weight: 600; }
+  #mode { margin-top: 6px; font-size: 13px; color: #7a766d; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Glass Dragon, path traced by PrismRT</h1>
+  <p class="sub">A spectral path tracer render from two eye positions, woven for a spatial display.</p>
+
+  <div class="stage">
+    <img id="fallback" src="dragon_L.jpg" alt="A translucent amber glass dragon on a checkered cloth in a light studio">
+    <canvas id="tile" aria-label="Stereo render of a glass dragon"></canvas>
+    <div id="cover">Loading 3D…</div>
+  </div>
+
+  <div class="meta">
+    <span><b>Renderer</b> PrismRT 1.0.1, CPU device</span>
+    <span><b>Per eye</b> 1280 × 960, 128 spp, denoised</span>
+    <span><b>Stereo</b> off-axis, zero disparity at the dragon</span>
+    <span><b>Model</b> DragonAttenuation, Khronos glTF Sample Assets</span>
+  </div>
+  <div id="mode"></div>
+</main>
+
+<script type="module">
+  const canvas = document.getElementById('tile');
+  const cover = document.getElementById('cover');
+  const fallback = document.getElementById('fallback');
+  const mode = document.getElementById('mode');
+
+  let coverTimer = setTimeout(dropCover, 4000);   // the cover always comes off
+  function dropCover() { clearTimeout(coverTimer); cover.style.display = 'none'; }
+
+  function show2D(reason) {
+    // Never the packed pair in 2D: show the left eye as a plain image.
+    canvas.style.display = 'none';
+    fallback.style.display = 'block';
+    mode.textContent = reason;
+    dropCover();
+  }
+
+  async function start() {
+    const { createInline3D } = await import('https://cdn.jsdelivr.net/npm/@displayxr/inline3d@1.56.1/js/inline3d.js');
+    const wall = await createInline3D().catch((err) => {
+      console.warn('inline 3D unavailable, showing 2D', err);
+      return null;
+    });
+    if (!wall || !wall.supported) {
+      show2D('2D view. Open this page in the DisplayXR Browser on a spatial display to see it in 3D.');
+      return;
+    }
+    addEventListener('pagehide', () => wall.close(), { once: true });
+
+    const handle = wall.addImage(canvas, 'dragon_2x1.jpg');
+    await handle.firstWoven;   // woven or not, drop the cover and keep showing both eyes
+    dropCover();
+    mode.textContent = 'Showing in 3D.';
+  }
+
+  start().catch((err) => {
+    console.warn('inline 3D failed, showing 2D', err);
+    show2D('2D view (3D could not start).');
+  });
+</script>
+</body>
+</html>
