@@ -209,23 +209,27 @@ function tick() {
 }
 
 const look = { x: 0, y: 0, sx: 0, sy: 0 };
-let mono = false;
-function drawFlat() {
-  size(1); tick();
+let mono = false, shown = null;      // shown: the views in the buffer now, to redraw after a resize
+// While the canvas has a 3D layer the browser always takes it as a left | right pair, even with no 3D
+// running, so the flat picture must then fill both halves. One wide picture would show only its left half.
+function drawFlat(eyes) {
+  size(eyes); tick();
   look.sx += (look.x - look.sx) * .06; look.sy += (look.y - look.sy) * .06;
   const sway = calm ? 0 : .12 * Math.sin(now * .25);
-  drawEye({ u: Math.max(-1, Math.min(1, look.sx + sway)) * info.range * .92, v: look.sy * .03, x: 0, y: 0, width: canvas.width, height: canvas.height });
+  const u = Math.max(-1, Math.min(1, look.sx + sway)) * info.range * .92, w = canvas.width / eyes;
+  shown = Array.from({ length: eyes }, (_, i) => ({ u, v: look.sy * .03, x: i * w, y: 0, width: w, height: canvas.height }));
+  shown.forEach(drawEye);
 }
 function start2D() {
   if (mono) return; mono = true;
-  const loop = () => { drawFlat(); requestAnimationFrame(loop); }; loop();
+  const loop = () => { drawFlat(1); requestAnimationFrame(loop); }; loop();
 }
 let last = null, flat = 0, level = null;
 function onFrame(views, layer) {
   if (mono) return;
   // One view instead of two: no 3D right now. A short gap repeats the last pair.
   flat = views.length >= 2 ? 0 : flat + 1;
-  if (flat && (!last || flat > 30)) return drawFlat();
+  if (flat && (!last || flat > 30)) return drawFlat(2);
   size(2); tick();
   const vps = views.length >= 2 ? [layer.getViewport(views[0]), layer.getViewport(views[1])] : [];
   if (vps[0] && vps[1]) {
@@ -239,12 +243,13 @@ function onFrame(views, layer) {
     const mid = (a[0] + a[1]) / 2, half = Math.min((a[1] - a[0]) / 2, (to - from) / 2), at = Math.min(Math.max(mid, from + half), to - half);
     last = vps.map((p, i) => ({ u: at + (i ? half : -half), v, x: p.x, y: p.y, width: p.width, height: p.height }));
   }
+  shown = last;
   if (last) for (const ev of last) drawEye(ev);
 }
 function onResize() {            // refill the new buffer at once, so no empty frame shows
-  if (mono || !last) return;
+  if (mono || !shown) return;
   size(2); const w = canvas.width / 2;
-  last.forEach((ev, i) => drawEye(Object.assign(ev, { x: i * w, y: 0, width: w, height: canvas.height })));
+  shown.forEach((ev, i) => drawEye(Object.assign(ev, { x: i * w, y: 0, width: w, height: canvas.height })));
 }
 
 // ---------- controls ----------
