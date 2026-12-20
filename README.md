@@ -6,12 +6,41 @@ positions, then shown in glasses-free 3D on a spatial display with
 
 ![The stereo pair: left eye | right eye](dragon_2x1.jpg)
 
-- **`index.html`**: the page. In the DisplayXR Browser it weaves `dragon_2x1.jpg` (left | right)
+- **`moongate/`**: Moongate, the full experience (see below). It is the home page of the Vercel site.
+- **`lookaround.html`**: the glass dragon from 17 eye positions, so you can look around it.
+- **`index.html`**: the original stereo photo page. In the DisplayXR Browser it weaves `dragon_2x1.jpg` (left | right)
   into 3D. Any other browser shows `dragon_L.jpg` in 2D.
 - **`render/render_stereo.py`**: renders the stereo pair with PrismRT's Python API.
 - **`render/render.sh`**: runs that script in a Linux container and writes the two JPGs the page uses.
 
 The rendered JPGs are committed, so you only need the render step to change the picture.
+
+## Moongate
+
+A glass dragon on a misty lake, framed by a stone moon gate. The scene is path traced by PrismRT from
+17 eye positions. Each position has one picture per light (sky, sun, fire, moon) plus depth, so the
+page can give each eye the picture for where it really is, and mix the lights into any time of day.
+Petals, fireflies, ripples and the lanterns you release are drawn live and go behind the rendered
+scene by its depth. Without a 3D display, the mouse looks around instead.
+
+| Control | Effect |
+|---|---|
+| Move your head (or the mouse, in 2D) | look around |
+| Click, or Enter | release a lantern |
+| Left / Right, or the slider | time of day |
+| Space | let time pass, or stop it |
+| Up / Down | more or less depth |
+| M, F | sound, full screen |
+
+Live at https://prism3d-moongate.vercel.app. Or open `http://localhost:3000/moongate/` after `npm run serve`. Add `?t=2` to start at a time (0 dawn,
+1 day, 2 dusk, 3 night) and `?depth=0.8` to change the depth.
+
+To render the views again (needs a GPU; about 30 minutes on an RTX 3080 laptop):
+
+```sh
+python render/render_moongate.py --preview --out render/out/preview   # one view, all four moods
+python render/render_moongate.py                                      # all views, into moongate/views
+```
 
 ## View the page
 

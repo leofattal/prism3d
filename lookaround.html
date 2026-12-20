@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrismRT in 3D: look around the Glass Dragon</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #c9cbcd; }
+  body { display: grid; place-items: center; font: 15px/1.5 "Segoe UI", ui-sans-serif, sans-serif; color: #2b2a27; }
+  /* The woven canvas: no border, radius, shadow, filter or transform on it or any ancestor. */
+  #tile { display: block; width: min(100vw, 177.778vh); height: min(100vh, 56.25vw); }
+  #cover { position: fixed; inset: 0; display: grid; place-items: center; background: #c9cbcd; }
+</style>
+</head>
+<body>
+<canvas id="tile" aria-label="A path traced glass dragon you can look around"></canvas>
+<div id="cover">Loading…</div>
+
+<script type="module">
+  // Path traced views from a row of eye positions. Each eye gets the picture for where it really
+  // is: the two nearest views, shifted by their depth to the exact position, then blended.
+  const canvas = document.getElementById('tile');
+  const cover = document.getElementById('cover');
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true });
+
+  // How far the rendered eye moves per unit of real movement. 1 = life size; more = deeper.
+  // Up / Down arrows change it.
+  let strength = Number(new URLSearchParams(location.search).get('depth')) || 0.6;
+  addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp') strength = Math.min(1.2, strength + 0.05);
+    if (e.key === 'ArrowDown') strength = Math.max(0, strength - 0.05);
+  });
+
+  const VERT = `#version 300 es
+  out vec2 uv;
+  void main() {
+    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    uv = vec2(p.x, 1.0 - p.y);
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+  }`;
+  const FRAG = `#version 300 es
+  precision highp float; precision highp sampler2DArray;
+  uniform sampler2DArray color, depth;
+  uniform float pos, stepShift, sMin;   // pos: eye position in views; stepShift: image widths per view at s = 1
+  in vec2 uv; out vec4 o;
+  float s(float x, float v) { return mix(sMin, 1.0, texture(depth, vec3(x, uv.y, v)).r); }
+  vec4 view(float v) {
+    float k = (pos - v) * stepShift, x = uv.x;
+    for (int i = 0; i < 6; i++) x = uv.x - k * s(x, v);
+    float miss = abs(x + k * s(x, v) - uv.x) * 1920.0;   // px: large where this view cannot see the point
+    float w = max(1.0 - abs(pos - v), 0.0) * exp(-miss) + 1e-5 * max(1.0 - abs(pos - v), 0.001);
+    return vec4(texture(color, vec3(x, uv.y, v)).rgb * w, w);
+  }
+  void main() { float a = floor(pos); vec4 c = view(a) + view(a + 1.0); o = vec4(c.rgb / c.a, 1.0); }`;
+
+  let info, uni;
+  async function load() {
+    info = await (await fetch('views/views.json')).json();
+    const prog = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      gl.attachShader(prog, sh);
+    }
+    gl.linkProgram(prog); gl.useProgram(prog);
+    uni = Object.fromEntries(['color', 'depth', 'pos', 'stepShift', 'sMin'].map((n) => [n, gl.getUniformLocation(prog, n)]));
+    const tex = (unit, fmt) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.createTexture());
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, fmt, info.width, info.height, info.views);
+      for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, p, gl.CLAMP_TO_EDGE);
+      for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, p, gl.LINEAR);
+    };
+    tex(0, gl.RGBA8); tex(1, gl.R8);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    let done = 0;
+    const put = async (i, unit, name, fmt) => {
+      const res = await fetch(`views/${name}`);
+      if (!res.ok) throw new Error(`views/${name}: ${res.status}`);
+      const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none' });
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, info.width, info.height, 1, fmt, gl.UNSIGNED_BYTE, bmp);
+      bmp.close();
+      cover.textContent = `Loading… ${Math.round(100 * ++done / (2 * info.views))}%`;
+    };
+    await Promise.all(Array.from({ length: info.views }, (_, i) => {
+      const n = String(i).padStart(2, '0');
+      return Promise.all([put(i, 0, `${n}.jpg`, gl.RGBA), put(i, 1, `${n}_d.png`, gl.RED)]);
+    }));
+    gl.uniform1i(uni.color, 0); gl.uniform1i(uni.depth, 1); gl.uniform1f(uni.sMin, info.sMin);
+    gl.uniform1f(uni.stepShift, (2 * info.range / (info.views - 1)) * info.focalOverAperture);
+  }
+
+  function size(eyes) {
+    const w = Math.round(Math.min(canvas.clientWidth * devicePixelRatio, 1920)), h = Math.round(w * 9 / 16);
+    if (canvas.width !== w * eyes || canvas.height !== h) { canvas.width = w * eyes; canvas.height = h; }
+  }
+  function draw(u, vp) {
+    const p = (u / info.range + 1) / 2 * (info.views - 1);
+    gl.uniform1f(uni.pos, Math.min(Math.max(p, 0), info.views - 1.001));
+    gl.viewport(vp.x, vp.y, vp.width, vp.height);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  let mouse = 0;
+  addEventListener('pointermove', (e) => { mouse = (e.clientX / innerWidth * 2 - 1) * 0.9; });
+  let mono = false;
+  function start2D() {
+    if (mono) return;
+    mono = true;
+    const loop = () => {
+      size(1);
+      draw(mouse * info.range, { x: 0, y: 0, width: canvas.width, height: canvas.height });
+      requestAnimationFrame(loop);
+    };
+    loop();
+    cover.style.display = 'none';
+  }
+
+  let last = null, flat = 0;
+  function onFrame(views, layer) {
+    if (mono) return;
+    // One view instead of two: no 3D right now (a 2D mode, or no 3D service). A short gap repeats
+    // the last pair; a longer one shows a single flat picture until the pair comes back.
+    flat = views.length >= 2 ? 0 : flat + 1;
+    if (flat && (!last || flat > 30)) {
+      size(1);
+      draw(mouse * info.range, { x: 0, y: 0, width: canvas.width, height: canvas.height });
+      return;
+    }
+    size(2);
+    const vps = views.length >= 2 ? [layer.getViewport(views[0]), layer.getViewport(views[1])] : [];
+    if (vps.length === 2 && vps[0] && vps[1]) {
+      // Eye direction from the middle of the picture, in display space (the glass is z = 0).
+      const a = [0, 1].map((i) => { const t = views[i].transform.matrix; return strength * t[12] / t[14]; });
+      // At the edge of the rendered range, stop the pair together so the depth stays the same.
+      const mid = (a[0] + a[1]) / 2, half = Math.abs(a[1] - a[0]) / 2, lim = Math.max(info.range - half, 0);
+      const fix = Math.min(Math.max(mid, -lim), lim) - mid;
+      last = vps.map((v, i) => ({ u: a[i] + fix, vp: { x: v.x, y: v.y, width: v.width, height: v.height } }));
+    }
+    if (last) for (const e of last) draw(e.u, e.vp);   // a short frame repeats the last good pair
+    window.__eyes = last;
+  }
+
+  async function start() {
+    await load();
+    const { createInline3D } = await import('https://cdn.jsdelivr.net/npm/@displayxr/inline3d@1.56.1/js/inline3d.js');
+    const wall = await createInline3D().catch((err) => { console.warn('inline 3D unavailable, showing 2D', err); return null; });
+    if (!wall || !wall.supported) return start2D();
+    addEventListener('pagehide', () => wall.close(), { once: true });
+    const handle = wall.addScene(canvas, onFrame, { onLayerLost: start2D });
+    await Promise.race([handle.firstWoven, new Promise((r) => setTimeout(r, 4000))]);
+    cover.style.display = 'none';
+  }
+  start().catch((err) => {
+    console.warn('could not start 3D', err);
+    if (uni) start2D(); else cover.textContent = 'Could not load the rendered views.';
+  });
+</script>
+</body>
+</html>
