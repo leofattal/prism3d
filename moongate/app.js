@@ -165,9 +165,9 @@ function pack(time) {
 }
 
 // ---------- one eye ----------
-const crop = [1, 1]; let now = 0;
+const crop = [1, 1]; let now = 0, res = 1;      // res: picture sharpness, lowered when frames come late
 function size(eyes) {
-  const w0 = canvas.clientWidth, h0 = canvas.clientHeight, k = Math.min(devicePixelRatio, 1920 / w0);
+  const w0 = canvas.clientWidth, h0 = canvas.clientHeight, k = Math.min(devicePixelRatio, 1920 / w0) * res;
   const w = Math.max(2, Math.round(w0 * k)), h = Math.max(2, Math.round(h0 * k)), a = w / h * 9 / 16;
   crop[0] = Math.min(1, a); crop[1] = Math.min(1, 1 / a);      // fill the window, cutting the longer side
   if (canvas.width !== w * eyes || canvas.height !== h) { canvas.width = w * eyes; canvas.height = h; }
@@ -215,7 +215,7 @@ let mono = false, shown = null;      // shown: the views in the buffer now, to r
 function drawFlat(eyes) {
   size(eyes); tick();
   look.sx += (look.x - look.sx) * .06; look.sy += (look.y - look.sy) * .06;
-  const sway = calm ? 0 : .12 * Math.sin(now * .25);
+  const sway = calm || eyes > 1 ? 0 : .12 * Math.sin(now * .25);
   const u = Math.max(-1, Math.min(1, look.sx + sway)) * info.range * .92, w = canvas.width / eyes;
   shown = Array.from({ length: eyes }, (_, i) => ({ u, v: look.sy * .03, x: i * w, y: 0, width: w, height: canvas.height }));
   shown.forEach(drawEye);
@@ -240,7 +240,10 @@ function onFrame(views, layer) {
     const v = .045 * Math.tanh((up - level) / .045);
     // At the edge of the rendered range the pair stops together, so the depth stays the same.
     const n = info.views - 1, from = (softLo / n * 2 - 1) * info.range, to = (softHi / n * 2 - 1) * info.range;
-    const mid = (a[0] + a[1]) / 2, half = Math.min((a[1] - a[0]) / 2, (to - from) / 2), at = Math.min(Math.max(mid, from + half), to - half);
+    const mid = (a[0] + a[1]) / 2, half = Math.min((a[1] - a[0]) / 2, (to - from) / 2);
+    // Slow down towards the edge instead of stopping dead.
+    const c = (from + to) / 2, lim = (to - from) / 2 - half, d = mid - c, knee = lim * .55, over = Math.abs(d) - knee;
+    const at = over <= 0 ? mid : c + Math.sign(d) * (knee + (lim - knee) * Math.tanh(over / Math.max(lim - knee, 1e-6)));
     last = vps.map((p, i) => ({ u: at + (i ? half : -half), v, x: p.x, y: p.y, width: p.width, height: p.height }));
   }
   shown = last;
@@ -297,7 +300,7 @@ async function start() {
   if (!gl) throw new Error('WebGL 2 is not available');
   makeBuffers();
   await loadViews();
-  window.__moongate = { release, get state() { return { mono, hour, strength, softLo, softHi, lamps: lamps.length, eyes: last, mood: [...mood], error: gl.getError() }; } };
+  window.__moongate = { release, set res(v) { res = v; }, get state() { return { res, mono, hour, strength, softLo, softHi, lamps: lamps.length, eyes: last, mood: [...mood], error: gl.getError() }; } };
   $('play').setAttribute('aria-pressed', passing);
   let wall = null;
   if (!query.has('flat')) try {

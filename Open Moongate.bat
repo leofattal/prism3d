@@ -6,8 +6,10 @@ powershell -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 3000 -
 rem Use the DisplayXR runtime for this browser even when another one (Meta, SteamVR) is the PC default.
 set "XR_RUNTIME_JSON=C:\Program Files\DisplayXR\Runtime\DisplayXR_win64.json"
 set "DXR=C:\Program Files\DisplayXR\Browser\chrome.exe"
+rem Its own profile, so it always starts a new browser. A browser that is already open would take the page and show it flat.
+set "PROFILE=%LOCALAPPDATA%\Moongate\Browser"
 if exist "%DXR%" (
-  start "" "%DXR%" %DXR_ARGS% --app=http://localhost:3000/moongate/ --start-fullscreen
+  start "" "%DXR%" --user-data-dir="%PROFILE%" --no-first-run --no-default-browser-check %DXR_ARGS% --app=http://localhost:3000/moongate/ --start-fullscreen
 ) else (
   start "" http://localhost:3000/moongate/
 )
